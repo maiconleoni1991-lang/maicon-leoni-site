@@ -12,7 +12,7 @@ const fixture={
  "2026-11-14":{work_day:"2026-11-14",entry_at:"2026-11-14T19:00",break_out_at:"2026-11-15T00:27",break_in_at:"2026-11-15T00:42",exit_at:"2026-11-15T01:21",shift:2,note:"",holiday:false,holiday_override:null},
  "2026-11-02":{work_day:"2026-11-02",entry_at:"2026-11-02T14:32",break_out_at:"2026-11-02T19:51",break_in_at:"2026-11-02T20:50",exit_at:"2026-11-02T23:04",shift:2,note:"",holiday:false,holiday_override:null}
 };
-const injection='session={user:{id:"test-account",email:"test@example.com"},access_token:"test-token",expires_at:4070908800};month="2026-11";rows='+JSON.stringify(fixture)+';window.testRender=()=>render();window.testMonth=p=>buildMonthPdfData(p);window.testNov14=()=>({summary:summarize(rows["2026-11-14"]),payroll:payrollForDay(rows["2026-11-14"]),planned:shiftEnd(rows["2026-11-14"])});\n})();';
+const injection='session={user:{id:"test-account",email:"test@example.com"},access_token:"test-token",expires_at:4070908800};month="2026-11";rows='+JSON.stringify(fixture)+';window.testRender=()=>render();window.testDay=r=>({summary:summarize(r),payroll:payrollForDay(r)});window.testRange=p=>closingRange(p);window.testNext=r=>nextPunchSlot(r);window.testCustom=(start,end)=>buildMonthPdfData("2026-12",{start,end});window.testMonth=p=>buildMonthPdfData(p);window.testNov14=()=>({summary:summarize(rows["2026-11-14"]),payroll:payrollForDay(rows["2026-11-14"]),planned:shiftEnd(rows["2026-11-14"])});\n})();';
 const patched=app.replace(marker,injection);
 function element(){
  const children=[];
@@ -36,8 +36,8 @@ assert.equal(elements.get("monthRows").children.length,4,"Show the four monthly 
 assert.equal(elements.get("recentWorkdays").children.length,4,"Show recent history");
 const november=window.testMonth("2026-11");
 const october=window.testMonth("2026-10");
-assert.equal(november.rows.length,30);
-assert.equal(october.rows.length,31);
+assert.equal(november.rows.length,31);
+assert.equal(october.rows.length,30);
 const nov14=november.rows.find(r=>r.date==="14/11/2026");
 assert.equal(nov14.entry,"19:00");
 assert.equal(nov14.breakOut,"00:27 (+1)");
@@ -54,9 +54,27 @@ assert.equal(nov14Detail.summary.he100,75,"HE 100% em horas reduzidas, com arred
 assert(Math.abs(nov14Detail.payroll.nightClock-(3+6/60))<1e-8,"Adicional noturno: 22h até 01h21, menos intervalo");
 assert(Math.abs(nov14Detail.payroll.nightPaid-(3+6/60)*60/52.5)<1e-8,"Hora noturna reduzida de 52min30s");
 assert(Math.abs((nov14Detail.payroll.he100Night*60)-66*60/52.5)<1e-8,"Extra 100% também noturna");
+const continuous={work_day:"2026-12-13",shift:2,entry_at:"2026-12-13T07:00",break_out_at:"",break_in_at:"",exit_at:"2026-12-13T13:19"};
+const day=window.testDay(continuous);
+assert.equal(day.summary.valid,true);
+assert.equal(day.summary.partial,379);
+assert.equal(day.summary.he100,379);
+assert.equal(window.testNext(continuous),-1);
+assert.equal(Math.round(day.payroll.he100Day*56*100)/100,353.73);
+assert.equal(window.testDay({...continuous,break_out_at:"2026-12-13T10:00"}).summary.valid,false);
+assert.equal(window.testDay({...continuous,exit_at:"2026-12-13T06:00"}).summary.valid,false);
+assert.equal(window.testDay({...continuous,exit_at:""}).summary.valid,false);
+const overnight=window.testDay({work_day:"2026-12-12",shift:2,entry_at:"2026-12-12T23:00",exit_at:"2026-12-13T01:00"});
+assert.equal(overnight.summary.partial,120);
+assert.equal(overnight.summary.he100,69);
+assert.equal(window.testRange("2026-12").start,"2026-11-21");
+assert.equal(window.testRange("2026-12").end,"2026-12-20");
+const custom=window.testCustom("2026-11-21","2026-12-08");
+assert.equal(custom.rows.length,18);
 const pdfWindow={};
 vm.runInNewContext(generator,{window:pdfWindow},{filename:"pdf-export.js"});
 const result=pdfWindow.MeuPontoPDF.makePDF({months:[november,october]});
+assert.equal(pdfWindow.MeuPontoPDF.makePDF(custom).rows,18);
 assert.equal(result.rows,61);
 assert.equal(result.months,2);
 const pdf=Buffer.from(result.bytes).toString("latin1");
