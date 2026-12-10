@@ -6,13 +6,32 @@ const SESSION_KEY="meu_ponto_web_session_v1";
 const SLOTS=["entry_at","break_out_at","break_in_at","exit_at"];
 const LABELS=["Entrada","Saída para intervalo","Retorno","Saída final"];
 const $=id=>document.getElementById(id);
-let session=null,rows={},dirty={},month=new Date().toISOString().slice(0,7),deferredInstall=null;
+let session=null,rows={},dirty={},month=null,deferredInstall=null;
+let customRange=null;
 let syncing=false,timer=null,cloudRows={},lastSyncCount=null,lastPunchAt=0;
 const pdfSelectedMonths=new Set();let pdfSelectionInitialized=false;
 const idOf=()=>session?.user?.id||null;
 const cacheKey=()=>idOf()?"mp_web_cache_"+idOf():null;
 const pad=n=>String(n).padStart(2,"0");
 const today=()=>{const d=new Date();return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());};
+const dateKey=d=>d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
+function closingFor(day){
+ const d=new Date(day+"T12:00:00");
+ return dateKey(new Date(d.getFullYear(),d.getMonth()+(d.getDate()>20?1:0),1)).slice(0,7);
+}
+function closingRange(period){
+ const [y,m]=period.split("-").map(Number);
+ return {start:dateKey(new Date(y,m-2,21)),end:dateKey(new Date(y,m-1,20))};
+}
+function selectedRange(){return customRange||closingRange(month);}
+function rangeDates(range){
+ const result=[];
+ for(let d=new Date(range.start+"T12:00:00");dateKey(d)<=range.end;d.setDate(d.getDate()+1))result.push(dateKey(d));
+ return result;
+}
+function rangeLabel(range){return fmtDate(range.start)+" a "+fmtDate(range.end);}
+const inRange=(day,range)=>day>=range.start&&day<=range.end;
+month=closingFor(today());
 const nowLocal=()=>{const d=new Date();return today()+"T"+pad(d.getHours())+":"+pad(d.getMinutes());};
 const cleanTime=v=>v?String(v).slice(0,16):"";
 const blank=day=>({work_day:day,shift:day<"2026-11-02"?1:2,entry_at:"",break_out_at:"",break_in_at:"",exit_at:"",note:"",holiday:false,holiday_override:null,_serverUpdatedAt:null});
@@ -64,13 +83,21 @@ function dateAt(timestamp){
  const d=new Date(timestamp);
  return d.getFullYear()+"-"+pad(d.getMonth()+1)+"-"+pad(d.getDate());
 }
+function workSegments(r){
+ const {entry_at:a,break_out_at:b,break_in_at:c,exit_at:d}=r;
+ if(!a||!d||!Number.isFinite(ms(a))||!Number.isFinite(ms(d))||ms(d)<=ms(a))return [];
+ if(!b&&!c)return [[a,d]];
+ if(!b||!c||!Number.isFinite(ms(b))||!Number.isFinite(ms(c))||!(ms(a)<ms(b)&&ms(b)<ms(c)&&ms(c)<ms(d)))return [];
+ return [[a,b],[c,d]];
+}
+function nextPunchSlot(r){return r.exit_at?-1:SLOTS.findIndex(k=>!r[k]);}
 function payrollForDay(r){
  const out={valid:false,nightClock:0,nightPaid:0,he60Day:0,he60Night:0,he100Day:0,he100Night:0,workClock:0};
- const times=SLOTS.map(k=>r[k]);
- if(!times.every(Boolean)||times.some((v,i)=>i>0&&ms(v)<=ms(times[i-1])))return out;
+ const segments=workSegments(r);
+ if(!segments.length)return out;
  out.valid=true;
  const end=shiftEnd(r);
- for(const [a,b] of [[r.entry_at,r.break_out_at],[r.break_in_at,r.exit_at]]){
+ for(const [a,b] of segments){
   for(let t=ms(a);t<ms(b);t+=60000){
    const d=new Date(t),day=dateAt(t);
    const night=d.getHours()>=22||d.getHours()<5;
@@ -87,11 +114,9 @@ function payrollForDay(r){
  return out;
 }
 const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
-function monthFinance(period){
- const [year,mo]=period.split("-").map(Number);
- const countDays=new Date(year,mo,0).getDate();
+function monthFinance(period,range=closingRange(period)){
  let nightClock=0,nightPaid=0,he60Day=0,he60Night=0,he100Day=0,he100Night=0,worked=0,complete=0,incomplete=0;
- for(const r of Object.values(rows).filter(x=>x.work_day?.startsWith(period))){
+ for(const r of Object.values(rows).filter(x=>inRange(x.work_day,range))){
   const x=payrollForDay(r);
   if(!x.valid){incomplete++;continue;}
   complete++;worked+=x.workClock;
@@ -105,8 +130,7 @@ function monthFinance(period){
  const extra100=rate*(he100Day*(1+x100)+he100Night*(1+x100+nightPct*x100));
  const nightValue=rate*nightPct*nightPaid;
  let rests=0,useful=0;
- for(let d=1;d<=countDays;d++){
-  const day=year+"-"+pad(mo)+"-"+pad(d);
+ for(const day of rangeDates(range)){
   if(day<paySettings.employment_start)continue;
   if(premiumDay(day,rows[day]))rests++;else useful++;
  }
@@ -116,7 +140,7 @@ function monthFinance(period){
 }
 function renderFinance(){
  if(!$("financeTotal"))return;
- const f=monthFinance(month);
+ const f=monthFinance(month,selectedRange());
  $("financeNightHours").textContent=formatMin(Math.round(f.nightClock*60))+" horas reais / "+formatMin(Math.round(f.nightPaid*60))+" horas reduzidas";
  $("financeNightValue").textContent=money(f.nightValue);
  $("financeExtra60").textContent=money(f.extra60)+" · "+formatMin(Math.round(f.he60Hours*60));
@@ -163,18 +187,18 @@ async function savePayrollSettings(e){
 }
 
 function summarize(r){
- const times=SLOTS.map(k=>r[k]);
- const valid=times.every(Boolean)&&SLOTS.every((k,i)=>i===0||ms(times[i])>ms(times[i-1]));
+ const segments=workSegments(r);
+ const valid=segments.length>0;
  const confirmed=minutes(r.entry_at,r.break_out_at)+minutes(r.break_in_at,r.exit_at);
  const gross=minutes(r.entry_at,r.exit_at);
- // Se não existem intervalos registrados, a duração é somente uma estimativa.
+ // Duas batidas explícitas (entrada e saída final) representam jornada contínua.
  const noBreak=r.entry_at&&r.exit_at&&!r.break_out_at&&!r.break_in_at;
  const partial=confirmed|| (noBreak?gross:0);
  const scheduledEnd=shiftEnd(r);
  const observedAfter=r.exit_at?Math.max(0,Math.round((ms(r.exit_at)-scheduledEnd)/60000)):0;
  // "Após o fim previsto" é referência, inclusive em jornada incompleta, não pagamento aprovado.
  const afterEnd=valid?
-   [[r.entry_at,r.break_out_at],[r.break_in_at,r.exit_at]].reduce((total,[start,end])=>
+   segments.reduce((total,[start,end])=>
     total+Math.max(0,Math.round((ms(end)-Math.max(ms(start),scheduledEnd))/60000)),0):
    (gross?Math.min(gross,observedAfter):observedAfter);
  const x=valid?payrollForDay(r):null;
@@ -384,7 +408,7 @@ function renderRecentHistory(){
   cap.textContent=dirty[r.work_day]?"Atenção: alteração local pendente, confira antes de editar":cloud.length?"Registro confirmado na nuvem":"Cópia local, aguardando sincronização";
   btn.append(title,marks,cap);
   btn.addEventListener("click",()=>{
-   month=r.work_day.slice(0,7);
+   month=closingFor(r.work_day);customRange=null;
    setArea("espelho");render();
    if(!dirty[r.work_day])editDay(r.work_day);
    else toast("Há edição local pendente neste dia. Confira o espelho e o backup antes de qualquer alteração.");
@@ -401,14 +425,15 @@ function renderQuick(){
   small.textContent=LABELS[i];strong.textContent=displayTime(r[k],r.work_day);
   box.append(small,strong);$("quickMarks").append(box);
  });
- const next=SLOTS.findIndex(k=>!r[k]);
+ const next=nextPunchSlot(r);
  const action=next<0?"Jornada concluída":"Bater ponto · "+LABELS[next].toLowerCase();
  $("punchBtn").textContent=action;
  $("punchNowBtn").textContent=next<0?"◷ Jornada concluída":"◷ "+action;
  $("punchBtn").disabled=next<0;
  $("punchNowBtn").disabled=next<0;
+ $("finishNoBreakBtn").hidden=!(r.entry_at&&!r.break_out_at&&!r.break_in_at&&!r.exit_at);
  $("punchGuide").textContent=next<0?
-   "As quatro batidas desta jornada estão preenchidas. Para corrigir, use Editar jornada.":
+   (summarize(r).valid?(r.break_out_at?"Jornada concluída com intervalo.":"Jornada concluída sem intervalo."):"Saída final registrada; confira as marcações pendentes em Editar jornada."):
    "Próxima marcação: "+LABELS[next]+". Será utilizado o horário exato do toque, sem horário predefinido." ;
 }
 function render(){
@@ -416,10 +441,19 @@ function render(){
  renderQuick();
  renderRecentHistory();
  renderPdfMonthChoices();
- const monthRows=Object.values(rows).filter(r=>r.work_day?.startsWith(month))
+ const range=selectedRange();
+ const monthRows=Object.values(rows).filter(r=>inRange(r.work_day,range))
   .sort((a,b)=>a.work_day.localeCompare(b.work_day));
  const [year,mo]=month.split("-").map(Number);
  $("monthTitle").textContent=new Date(year,mo-1,1).toLocaleString("pt-BR",{month:"long",year:"numeric"});
+ const label=(customRange?"Conferência: ":"Fechamento: ")+rangeLabel(range);
+ $("closingLabel").textContent=label;
+ $("payRangeLabel").textContent=label;
+ for(const prefix of ["","pay"]){
+  const start=$(prefix?prefix+"RangeStart":"rangeStart"),end=$(prefix?prefix+"RangeEnd":"rangeEnd");
+  if(document.activeElement!==start)start.value=range.start;
+  if(document.activeElement!==end)end.value=range.end;
+ }
  let work=0,e60=0,e100=0,incomplete=0;
  const body=$("monthRows");body.innerHTML="";
  monthRows.forEach(r=>{
@@ -436,7 +470,7 @@ function render(){
   cell(sum.valid&&sum.he100?formatMin(sum.he100):"—");
   const td=document.createElement("td"),tag=document.createElement("span");
   tag.className="tag"+(sum.valid?" ok":"");
-  tag.textContent=sum.valid?"Completo":"Em aberto";
+  tag.textContent=sum.valid?(sum.noBreak?"Sem intervalo":"Completo"):"A conferir";
   td.append(tag);tr.append(td);
   tr.title=(r.work_day==="2026-11-14"?"Turno excepcional: normal até 00h de 15/11 · ":"")+(holidayName(r.work_day)||"")+(r.note?" · "+r.note:"")+" · Abrir jornada";
   tr.addEventListener("click",()=>editDay(r.work_day));
@@ -498,8 +532,8 @@ function punch(){
   toast("A última batida foi registrada há poucos segundos. Confira antes de registrar outra.");return;
  }
  const pressedAt=nowLocal(); // Captura a hora do toque, não a hora após a confirmação.
- const r={...currentRecord()},slot=SLOTS.findIndex(k=>!r[k]);
- if(slot<0){toast("Esta jornada já tem quatro batidas. Abra Editar jornada para conferir.");return;}
+ const r={...currentRecord()},slot=nextPunchSlot(r);
+ if(slot<0){toast("Esta jornada já tem saída final. Abra Editar jornada para conferir.");return;}
  const prev=slot>0?r[SLOTS[slot-1]]:null;
  if(prev&&ms(pressedAt)<=ms(prev)){
   toast("Horário igual ou anterior à batida anterior. Aguarde a mudança de minuto e confira.");return;
@@ -510,13 +544,29 @@ function punch(){
  saveRow(r);
  toast(LABELS[slot]+" registrada às "+pressedAt.slice(11,16)+". Horário guardado no aparelho e enviado à nuvem quando possível.");
 }
+function finishNoBreak(){
+ if(!session)return;
+ const r={...currentRecord()},pressedAt=nowLocal(),clickTime=Date.now();
+ if(!r.entry_at||r.break_out_at||r.break_in_at||r.exit_at||ms(pressedAt)<=ms(r.entry_at)||clickTime-lastPunchAt<12000){toast("Confira as batidas antes de encerrar.");return;}
+ if(!window.confirm("Confirmar saída final às "+pressedAt.slice(11,16)+" sem intervalo?"))return;
+ lastPunchAt=clickTime;r.exit_at=pressedAt;saveRow(r);
+ toast("Saída final registrada sem intervalo.");
+}
 function shiftMonth(delta){
  const [y,m]=month.split("-").map(Number),d=new Date(y,m-1+delta,1);
- month=d.getFullYear()+"-"+pad(d.getMonth()+1);
+ month=d.getFullYear()+"-"+pad(d.getMonth()+1);customRange=null;
  if($("pdfPreviewBox"))$("pdfPreviewBox").classList.add("hidden");
  render();
 }
 
+function applyRange(prefix=""){
+ const start=$(prefix?prefix+"RangeStart":"rangeStart").value,end=$(prefix?prefix+"RangeEnd":"rangeEnd").value;
+ const valid=d=>/^\d{4}-\d{2}-\d{2}$/.test(d)&&Number.isFinite(ms(d+"T12:00"))&&dateKey(new Date(d+"T12:00"))===d;
+ if(!valid(start)||!valid(end)||start>end||(Date.parse(end)-Date.parse(start))/86400000>365){toast("Selecione datas válidas em ordem, até 366 dias.");return;}
+ customRange={start,end};month=closingFor(end);
+ $("pdfPreviewBox")?.classList.add("hidden");render();
+}
+function resetRange(){customRange=null;month=closingFor(today());$("pdfPreviewBox")?.classList.add("hidden");render();}
 function dateWeek(day){
  return new Date(day+"T12:00:00").toLocaleDateString("pt-BR",{weekday:"short"}).replace(".","");
 }
@@ -526,17 +576,11 @@ function escHtml(v){
 function missingFields(r){
  return SLOTS.filter(k=>!r[k]).map(k=>LABELS[SLOTS.indexOf(k)].toLowerCase());
 }
-function monthCalendar(period=month){
- const [year,mo]=period.split("-").map(Number);
- const total=new Date(year,mo,0).getDate(),items=[];
- for(let d=1;d<=total;d++){
-  const date=year+"-"+pad(mo)+"-"+pad(d);
-  items.push(rows[date]||blank(date));
- }
- return items;
+function monthCalendar(period=month,range=closingRange(period)){
+ return rangeDates(range).map(date=>rows[date]||blank(date));
 }
-function buildMonthPdfData(period=month){
- const daily=monthCalendar(period);
+function buildMonthPdfData(period=month,range=closingRange(period)){
+ const daily=monthCalendar(period,range);
  let registered=0,complete=0,worked=0,extra60=0,extra100=0;
  const reportRows=daily.map(r=>{
   const filled=SLOTS.some(k=>!!r[k]),sum=summarize(r);
@@ -544,7 +588,7 @@ function buildMonthPdfData(period=month){
    registered++;
    if(sum.valid){complete++;worked+=sum.partial;extra60+=sum.he60;extra100+=sum.he100;}
   }
-  const status=!filled?"Sem registro":sum.valid?"Completo":"Incompleto";
+  const status=!filled?"Sem registro":sum.valid?(sum.noBreak?"Sem intervalo":"Completo"):"Incompleto";
   const parts=[];
   if(effectiveHoliday(r.work_day,r)){
    parts.push("Feriado: "+(holidayName(r.work_day)||"definido manualmente"));
@@ -574,9 +618,9 @@ function buildMonthPdfData(period=month){
    status:status,note:parts.join(" | ")||status
   };
  });
- const financial=monthFinance(period);
+ const financial=monthFinance(period,range);
  return {
-  month:period,rows:reportRows,
+  month:period,range,rows:reportRows,
   summary:{
    registered,complete,worked:formatMin(worked),he60:formatMin(extra60),
    he100:formatMin(extra100),nightClock:formatMin(Math.round(financial.nightClock*60))
@@ -589,8 +633,7 @@ function updatePdfSelectionSummary(){
  if(!summary)return;
  const periods=[...pdfSelectedMonths].sort();
  const days=periods.reduce((n,period)=>{
-  const [year,mo]=period.split("-").map(Number);
-  return n+new Date(year,mo,0).getDate();
+  return n+rangeDates(closingRange(period)).length;
  },0);
  summary.textContent=periods.length?
   periods.length+" mês(es) escolhido(s), "+days+" dias de calendário no mesmo PDF.":
@@ -605,8 +648,8 @@ function renderPdfMonthChoices(){
   pdfSelectedMonths.add(month);
   pdfSelectionInitialized=true;
  }
- const first=paySettings.employment_start?.slice(0,7)||"2026-10";
- const last=[month,today().slice(0,7),...Object.keys(rows).map(d=>d.slice(0,7)),...pdfSelectedMonths].sort().at(-1);
+ const first=closingFor(paySettings.employment_start||"2026-10-22");
+ const last=[month,closingFor(today()),...Object.keys(rows).map(closingFor),...pdfSelectedMonths].sort().at(-1);
  const candidates=new Set([...pdfSelectedMonths,month]);
  let cursor=new Date(Number(first.slice(0,4)),Number(first.slice(5))-1,1);
  const until=new Date(Number(last.slice(0,4)),Number(last.slice(5))-1,1);
@@ -624,7 +667,7 @@ function renderPdfMonthChoices(){
   check.type="checkbox";check.value=period;check.checked=pdfSelectedMonths.has(period);
   const d=new Date(Number(period.slice(0,4)),Number(period.slice(5))-1,1);
   const caption=document.createElement("span");
-  caption.textContent=d.toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
+  caption.textContent=d.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})+" · "+rangeLabel(closingRange(period));
   label.append(check,caption);
   check.addEventListener("change",()=>{
    if(check.checked)pdfSelectedMonths.add(period);
@@ -662,7 +705,7 @@ function downloadMonthPdf(){
  if(!session){toast("Entre na sua conta para baixar o espelho.");return;}
  if(!window.MeuPontoPDF){toast("Gerador de PDF indisponivel. Atualize o aplicativo.");return;}
  try{
-  const report=window.MeuPontoPDF.download(buildMonthPdfData());
+  const report=window.MeuPontoPDF.download(buildMonthPdfData(month,selectedRange()));
   toast("Espelho de "+month+" criado: "+report.rows+" dias, "+report.pages+" pagina(s). Confira na pasta Downloads.");
  }catch(e){toast("Falha ao gerar PDF: "+e.message);}
 }
@@ -670,7 +713,7 @@ function previewMonthPdf(){
  if(!session){toast("Entre na sua conta para visualizar o espelho.");return;}
  if(!window.MeuPontoPDF){toast("Gerador de PDF indisponivel. Atualize o aplicativo.");return;}
  try{
-  const report=window.MeuPontoPDF.preview(buildMonthPdfData());
+  const report=window.MeuPontoPDF.preview(buildMonthPdfData(month,selectedRange()));
   $("pdfPreviewBox").dataset.month=month;
   toast("Visualizacao do espelho "+month+" carregada ("+report.pages+" pagina(s)).");
  }catch(e){toast("Nao foi possivel visualizar: "+e.message);}
@@ -754,10 +797,15 @@ function init(){
  $("nextMonth").addEventListener("click",()=>shiftMonth(1));
  $("payPrevMonth").addEventListener("click",()=>shiftMonth(-1));
  $("payNextMonth").addEventListener("click",()=>shiftMonth(1));
+ $("applyRangeBtn").addEventListener("click",()=>applyRange());
+ $("payApplyRangeBtn").addEventListener("click",()=>applyRange("pay"));
+ $("resetRangeBtn").addEventListener("click",resetRange);
+ $("payResetRangeBtn").addEventListener("click",resetRange);
  $("historySyncBtn").addEventListener("click",()=>sync());
- document.querySelectorAll("[data-open-month]").forEach(el=>el.addEventListener("click",()=>{month=el.dataset.openMonth;setArea("espelho");render();}));
+ document.querySelectorAll("[data-open-month]").forEach(el=>el.addEventListener("click",()=>{month=el.dataset.openMonth;customRange=null;setArea("espelho");render();}));
  $("punchBtn").addEventListener("click",punch);
  $("punchNowBtn").addEventListener("click",punch);
+ $("finishNoBreakBtn").addEventListener("click",finishNoBreak);
  $("editTodayBtn").addEventListener("click",()=>editDay(activeDay()));
  $("editDate").value=today();
  $("editDateBtn").addEventListener("click",()=>{
@@ -798,7 +846,7 @@ function init(){
   else toast("Abra o menu do navegador e escolha 'Adicionar à tela inicial' ou 'Instalar aplicativo'.");
  });
  window.addEventListener("appinstalled",()=>$("installBtn").hidden=true);
- if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").catch(()=>{});
+ if("serviceWorker" in navigator)navigator.serviceWorker.register("./sw.js").then(r=>r.update()).catch(()=>{});
  try{
   const old=JSON.parse(localStorage.getItem(SESSION_KEY)||"null");
   if(old?.user?.id&&old?.refresh_token){
@@ -808,7 +856,7 @@ function init(){
 }
 window.MeuPontoContext={
  month:()=>month,rows:()=>rows,user:()=>idOf(),token:()=>session?.access_token,
- settings:()=>paySettings,finance:()=>monthFinance(month),refreshSession,endpoint,toast,showArea:setArea
+ settings:()=>paySettings,range:selectedRange,closing:()=>closingRange(month),isCustomRange:()=>!!customRange,rangeLabel:()=>rangeLabel(selectedRange()),finance:()=>monthFinance(month,selectedRange()),refreshSession,endpoint,toast,showArea:setArea
 };
 init();
 })();

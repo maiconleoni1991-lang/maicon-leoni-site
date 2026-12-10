@@ -5,6 +5,7 @@
  const $=id=>document.getElementById(id);
  const round=n=>Math.round(((Number(n)||0)+Number.EPSILON)*100)/100;
  const money=n=>Number(n||0).toLocaleString("pt-BR",{style:"currency",currency:"BRL"});
+ const hours=n=>{const m=Math.round(n*60);return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"min";};
  const pct=n=>Number(n||0).toLocaleString("pt-BR",{maximumFractionDigits:2})+"%";
  const blank=()=>({base_salary_override:null,dependents:0,transport_enabled:false,transport_cost:0,advance_amount:0,other_authorized_deductions:0});
  let adjustments={};
@@ -12,10 +13,10 @@
  const sDate=()=>new Date(Number(C.month().slice(0,4)),Number(C.month().slice(5))-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
  function salary(){
   const p=C.settings(),start=String(p.employment_start||"2026-10-22"),period=C.month();
-  if(period<start.slice(0,7))return {value:0,ref:"Sem vínculo"};
-  if(period===start.slice(0,7)){
-   const last=new Date(Number(period.slice(0,4)),Number(period.slice(5)),0).getDate();
-   const qty=last-Number(start.slice(8))+1;
+  const closing=C.closing();
+  if(closing.end<start)return {value:0,ref:"Sem vínculo"};
+  if(start>closing.start){
+   const qty=Math.min(30,Math.round((Date.parse(closing.end)-Date.parse(start))/86400000)+1);
    return {value:round(p.monthly_salary*qty/30),ref:qty+"/30 dias"};
   }
   return {value:round(p.monthly_salary),ref:"30/30 dias"};
@@ -45,9 +46,9 @@
   const regular=salary(),salaryValue=cfg.base_salary_override===null?regular.value:Number(cfg.base_salary_override);
   const earn=[
    ["001","Salário-base",cfg.base_salary_override===null?regular.ref:"Valor informado",round(salaryValue)],
-   ["101","Hora extra "+pct(p.he60_pct),finance.he60Hours.toFixed(2)+" h",round(finance.extra60)],
-   ["102","Hora extra "+pct(p.he100_pct),finance.he100Hours.toFixed(2)+" h",round(finance.extra100)],
-   ["103","Adicional noturno "+pct(p.night_rate_pct),finance.nightPaid.toFixed(2)+" h reduzidas",round(finance.nightValue)],
+   ["101","Hora extra "+pct(p.he60_pct),hours(finance.he60Hours),round(finance.extra60)],
+   ["102","Hora extra "+pct(p.he100_pct),hours(finance.he100Hours),round(finance.extra100)],
+   ["103","Adicional noturno "+pct(p.night_rate_pct),hours(finance.nightPaid)+" reduzidas",round(finance.nightValue)],
    ["104","DSR sobre extras","Estimativa",round(finance.dsrHE)],
    ["105","DSR sobre adicional noturno","Estimativa",round(finance.dsrNight)]
   ];
@@ -87,7 +88,7 @@
   $("payFGTS").textContent=money(p.fgts)+" · depósito do empregador";
   $("payWarning").textContent="Estimativa independente. Salário-base "+money(C.settings().monthly_salary)+". "+
    (p.supports?"Tabela INSS e IRRF 2026, incluindo redutor por faixa e dedução mais favorável.":"Tabelas oficiais não configuradas para essa competência.")+
-   " DSR e horas extras dependem das batidas completas, folgas compensatórias e convenção coletiva; podem faltar pagamentos, descontos e eventos da folha real. FGTS não é descontado do salário.";
+   (C.isCustomRange()?" Recorte de conferência: adicionais e DSR apenas no período selecionado; salário e descontos mensais permanecem estimados pela competência, não proporcionais ao recorte. ":" Fechamento de 21 a 20. ")+"DSR e horas extras dependem das batidas completas, folgas compensatórias e convenção coletiva; podem faltar pagamentos, descontos e eventos da folha real. FGTS não é descontado do salário.";
   $("adjustPeriod").textContent="Parâmetros de "+sDate();
   const a=current();
   const controls={
@@ -135,7 +136,7 @@
  }
  const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
  function print(){
-  const p=compute(),period=sDate();
+  const p=compute(),period=sDate()+" · "+C.rangeLabel()+(C.isCustomRange()?" · recorte parcial":"");
   const list=(rows,debit)=>rows.map(r=>"<tr><td>"+safe(r[0])+"</td><td>"+safe(r[1])+"</td><td>"+safe(r[2])+"</td><td>"+(debit?"":money(r[3]))+"</td><td>"+(debit?money(r[3]):"")+"</td></tr>").join("");
   const html="<!doctype html><html lang='pt-BR'><head><meta charset='utf-8'><title>Holerite para conferência — "+safe(period)+"</title>"+
   "<style>@page{size:A4 portrait;margin:14mm}body{font:12px Arial,sans-serif;color:#192d48;margin:20px}header{border-bottom:3px solid #c8a35c;padding-bottom:13px}h1{font-size:23px;margin:5px 0}.sub{color:#566881}table{width:100%;border-collapse:collapse;font-size:10px;margin-top:14px}th{background:#142b49;color:white}td,th{padding:8px 5px;border:1px solid #bec9d5;text-align:left}.sum{display:flex;gap:10px;margin-top:15px}.sum>div{flex:1;padding:11px;border:1px solid #cad1d8}.sum b{display:block;font-size:16px;margin-top:5px}.note{margin-top:18px;font-size:10px;color:#44556e;line-height:1.5}.sign{border-top:1px solid #7b8797;width:45%;margin-top:40px;padding-top:7px}.toolbar button{padding:8px 12px}@media print{body{margin:0}.toolbar{display:none}}</style></head><body>"+
@@ -143,7 +144,7 @@
   "<table><thead><tr><th>Código</th><th>Descrição</th><th>Referência</th><th>Vencimentos</th><th>Descontos</th></tr></thead><tbody>"+list(p.earn,false)+list(p.deduct,true)+"</tbody></table>"+
   "<div class='sum'><div>Total bruto<b>"+money(p.gross)+"</b></div><div>Descontos<b>"+money(p.deductions)+"</b></div><div>Líquido estimado<b>"+(p.supports?money(p.net):"Indisponível")+"</b></div></div>"+
   "<div class='note'>Base INSS: "+money(p.gross)+". Base IRRF: "+(p.supports?money(p.irrf.base):"indisponível")+". FGTS estimado (depósito do empregador, não desconto): "+money(p.fgts)+". "+
-  "Cálculo demonstrativo sujeito a conferência de batidas, proventos e descontos reais, acordos, compensações, convenção coletiva, benefícios, condições de incidência e fechamento da folha.</div>"+
+  (C.isCustomRange()?"Recorte parcial: adicionais do intervalo selecionado; salário e descontos mensais não proporcionais. ":"")+"Cálculo demonstrativo sujeito a conferência de batidas, proventos e descontos reais, acordos, compensações, convenção coletiva, benefícios, condições de incidência e fechamento da folha.</div>"+
   "<div class='sign'>Conferência do empregado</div></body></html>";
   const w=window.open("","_blank");if(!w){C.toast("Autorize pop-ups para abrir o holerite.");return;}
   w.document.open();w.document.write(html);w.document.close();w.focus();

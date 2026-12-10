@@ -115,6 +115,21 @@ dialog h2{color:var(--gold-light)}
  .pay-summary{grid-template-columns:repeat(2,minmax(0,1fr))}
  .top h1{font-size:1.55rem}
 }
+.period-filter{margin:12px 0;padding:12px;border:1px solid #435978;border-radius:11px}
+.period-filter summary{cursor:pointer;color:#efcf87;font-weight:700;margin-bottom:8px}
+@media(max-width:720px){
+ .payslip-scroller{overflow:visible;min-width:0;border:0}
+ .pay-tbl,.pay-tbl tbody{display:block;width:100%;min-width:0}
+ .pay-tbl thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .pay-tbl tr{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:10px 4px;border-bottom:1px solid #354967;cursor:default}
+ .pay-tbl td{padding:0;border:0;white-space:normal;overflow-wrap:anywhere;min-width:0}
+ .pay-tbl td:nth-child(1){display:none}
+ .pay-tbl td:nth-child(2){grid-column:1;grid-row:1;font-weight:700}
+ .pay-tbl td:nth-child(3){grid-column:1;grid-row:2;font-size:.77rem;color:#b4c6de}
+ .pay-credit td:nth-child(4),.pay-debit td:nth-child(5){grid-column:2;grid-row:1/span 2;align-self:center;text-align:right;white-space:nowrap;font-weight:750}
+ .pay-credit td:nth-child(5),.pay-debit td:nth-child(4){display:none}
+ .pay-credit:first-child::before,.pay-debit:first-of-type::before{grid-column:1/-1}
+}
 @media(max-width:430px){.form-grid{grid-template-columns:1fr}.pay-hero{padding:16px}.pay-summary strong{font-size:1.06rem}}
 
 
@@ -195,8 +210,9 @@ dialog h2{color:var(--gold-light)}
   <button type="button" data-area-target="ajustes" aria-selected="false"><span class="glyph">⚙</span><span>Ajustes</span></button>
  </nav>
  <div data-area="ponto" class="workspaceArea">
+ <p class="notice" id="closingLabel">Fechamento: —</p>
  <div class="stat-grid">
-  <div class="stat"><span>Horas confirmadas no mês</span><strong id="workedTotal">—</strong></div>
+  <div class="stat"><span>Horas confirmadas no período</span><strong id="workedTotal">—</strong></div>
   <div class="stat"><span>Horas extras 60%</span><strong id="extra60Total">—</strong></div>
   <div class="stat"><span>Horas extras 100%</span><strong id="extra100Total">—</strong></div>
   <div class="stat"><span>Dias com pendências</span><strong id="incompleteTotal">—</strong></div>
@@ -204,7 +220,7 @@ dialog h2{color:var(--gold-light)}
  <section class="panel">
   <div class="toolbar">
    <div><h2>Registrar jornada</h2><p class="muted" id="quickDay">Data da jornada: —</p><p class="help" id="punchGuide" aria-live="polite">Próxima batida será exibida aqui.</p></div>
-   <div class="actions" style="margin:0"><button class="btn punch-card-btn" id="punchBtn" type="button">◷ Bater ponto agora</button><button class="btn secondary" id="editTodayBtn">Editar jornada</button></div>
+   <div class="actions" style="margin:0"><button class="btn punch-card-btn" id="punchBtn" type="button">◷ Bater ponto agora</button><button class="btn secondary" id="finishNoBreakBtn" type="button" hidden>Encerrar sem intervalo</button><button class="btn secondary" id="editTodayBtn">Editar jornada</button></div>
   </div>
   <div id="quickMarks" class="quick-grid"></div>
  </section>
@@ -231,12 +247,13 @@ dialog h2{color:var(--gold-light)}
    </div>
    <div class="month-controls"><button class="btn small secondary" id="prevMonth">‹ Anterior</button><strong id="monthTitle">—</strong><button class="btn small secondary" id="nextMonth">Próximo ›</button></div>
   </div>
+  <details class="period-filter"><summary>Selecionar período de conferência</summary><div class="form-grid"><div><label for="rangeStart">Data inicial</label><input type="date" id="rangeStart"></div><div><label for="rangeEnd">Data final</label><input type="date" id="rangeEnd"></div></div><div class="actions"><button type="button" class="btn small" id="applyRangeBtn">Aplicar período</button><button type="button" class="btn small secondary" id="resetRangeBtn">Fechamento atual</button></div></details>
   <div class="actions" style="margin:0 0 12px">
    <label for="editDate" style="margin:0">Editar uma data:</label>
    <input id="editDate" type="date" style="width:auto;max-width:195px">
    <button class="btn small" type="button" id="editDateBtn">Abrir jornada</button>
   </div>
-  <p class="muted">Selecione uma data acima ou toque numa linha da tabela para editar entradas, intervalos, saída e observações. Horários em branco continuam em aberto. Saídas após 00h pertencem à jornada anterior. <b>Após previsto*</b> é apenas a diferença até a saída registrada e precisa de conferência quando faltam batidas.</p>
+  <p class="muted">Selecione uma data acima ou toque numa linha da tabela para editar entradas, intervalos, saída e observações. Entrada e saída final sem intervalo são uma jornada contínua. Intervalo com apenas uma batida continua pendente. Saídas após 00h pertencem à jornada anterior. <b>Após previsto*</b> é apenas a diferença até a saída registrada e precisa de conferência quando faltam batidas.</p>
   <div class="scroller"><table>
    <thead><tr><th>Data</th><th>Entrada</th><th>Almoço/Intervalo</th><th>Retorno</th><th>Saída</th><th>Trabalhadas</th><th>Após previsto*</th><th>HE 60%</th><th>HE 100%</th><th>Status</th></tr></thead>
    <tbody id="monthRows"></tbody>
@@ -270,7 +287,7 @@ dialog h2{color:var(--gold-light)}
  <div data-area="holerite" class="workspaceArea hidden">
  <section class="panel" id="financePanel">
   <h2>Prévia de holerite e adicionais</h2>
-  <p class="muted">Conferência aproximada do mês selecionado. Jornada noturna urbana: 22h–05h; hora reduzida de 52min30s. Feriados e domingos podem gerar 100%, salvo compensação. Os valores não substituem seu holerite.</p>
+  <p class="muted">Conferência aproximada do período selecionado. Jornada noturna urbana: 22h–05h; hora reduzida de 52min30s. Feriados e domingos podem gerar 100%, salvo compensação. Os valores não substituem seu holerite.</p>
   <div class="stat-grid">
    <div class="stat"><span>Horas noturnas reais / reduzidas</span><strong id="financeNightHours" style="font-size:1rem">—</strong></div>
    <div class="stat"><span>Adicional noturno</span><strong id="financeNightValue">—</strong></div>
@@ -305,6 +322,8 @@ dialog h2{color:var(--gold-light)}
     <button class="btn small secondary" id="payNextMonth" type="button">›</button>
    </div>
   </div>
+  <p class="notice" id="payRangeLabel">Fechamento: —</p>
+  <details class="period-filter"><summary>Selecionar período de conferência</summary><div class="form-grid"><div><label for="payRangeStart">Data inicial</label><input type="date" id="payRangeStart"></div><div><label for="payRangeEnd">Data final</label><input type="date" id="payRangeEnd"></div></div><div class="actions"><button type="button" class="btn small" id="payApplyRangeBtn">Aplicar período</button><button type="button" class="btn small secondary" id="payResetRangeBtn">Fechamento atual</button></div></details>
   <div class="pay-hero"><div><small>Salário líquido estimado</small><strong id="payNet">—</strong><small>Conferência independente · não substitui o holerite da empresa</small></div><button id="payPdfBtn" class="btn" type="button">Gerar holerite PDF</button></div>
   <div class="pay-summary">
    <div><span>Total de vencimentos</span><strong id="payGross">—</strong></div>
@@ -314,7 +333,7 @@ dialog h2{color:var(--gold-light)}
    <div class="gold" style="grid-column:span 2"><span>FGTS estimado — não é desconto do empregado</span><strong id="payFGTS">—</strong></div>
   </div>
   <h2 style="margin-top:24px">Rubricas da competência</h2>
-  <div class="scroller"><table class="pay-tbl"><thead><tr><th>Código</th><th>Descrição</th><th>Referência</th><th>Vencimentos</th><th>Descontos</th></tr></thead><tbody id="payslipEntries"></tbody></table></div>
+  <div class="scroller payslip-scroller"><table class="pay-tbl"><thead><tr><th>Código</th><th>Descrição</th><th>Referência</th><th>Vencimentos</th><th>Descontos</th></tr></thead><tbody id="payslipEntries"></tbody></table></div>
   <p id="payWarning" class="muted" style="margin-top:14px"></p>
   <details>
    <summary id="adjustPeriod">Ajustes da competência</summary>
@@ -361,7 +380,7 @@ dialog h2{color:var(--gold-light)}
    <div><label for="exitAt">Saída final</label><input id="exitAt" type="datetime-local"></div>
   </div>
   <div class="help" id="expectedBreakInfo">Intervalos de referência: segunda a quinta 60 min, sexta-feira 30 min, sábado 15 min. O espelho mostra os horários reais das batidas, mesmo quando o descanso é menor.</div>
-  <div class="help">1º turno: 07:00–16:00 (seg–sex), sábado 07:00–11:00. 2º turno desde 02/11: 14:36–23:04 (seg–sex), sábado 12:50–18:30. Intervalos não são preenchidos automaticamente. Exemplo: jornada de 14/11 começou às 19h00, teve intervalo de 15/11 00h27 a 00h42 e saída final em 15/11 01h21. Deixe vazios os horários não registrados.</div>
+  <div class="help">1º turno: 07:00–16:00 (seg–sex), sábado 07:00–11:00. 2º turno desde 02/11: 14:36–23:04 (seg–sex), sábado 12:50–18:30. Intervalos não são preenchidos automaticamente. Exemplo: jornada de 14/11 começou às 19h00, teve intervalo de 15/11 00h27 a 00h42 e saída final em 15/11 01h21. Se trabalhou direto, preencha somente entrada e saída final. Deixe vazios os horários não registrados.</div>
   <div style="margin-top:13px"><label for="note">Observações</label><textarea id="note" rows="3" maxlength="2000" placeholder="Ex.: hora extra, treinamento, papel com horário real"></textarea></div>
   <div style="margin-top:13px"><label for="holidayMode">Feriado nesta data</label><select id="holidayMode"><option value="auto">Automático: calendário de Brasil, São Paulo e Monte Alto</option><option value="yes">Marcar como feriado</option><option value="no">Marcar como dia normal</option></select><p class="help" id="holidaySuggestion">Selecione a data para conferir o calendário.</p></div>
   <div class="actions"><button class="btn" type="submit">Salvar jornada</button><button class="btn secondary" id="cancelEdit" type="button">Cancelar</button></div>

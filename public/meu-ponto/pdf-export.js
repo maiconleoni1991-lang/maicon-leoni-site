@@ -55,13 +55,15 @@
    if(names.has(report.month))throw Error("Competencia repetida: "+report.month);
    names.add(report.month);
    const [yy,mm]=report.month.split("-").map(Number);
-   if(report.rows.length!==new Date(yy,mm,0).getDate()){
-    throw Error("O espelho de "+report.month+" deve conter todos os dias do mes.");
+   const range=report.range;
+   const count=range?Math.round((Date.parse(range.end)-Date.parse(range.start))/86400000)+1:new Date(yy,mm,0).getDate();
+   if(!Number.isInteger(count)||count<1||count>366||report.rows.length!==count){
+    throw Error("O espelho de "+report.month+" deve conter todos os dias do periodo.");
    }
   }
   reports.sort((a,b)=>a.month.localeCompare(b.month));
   const pages=[];
-  let activeMonth=reports[0].month;
+  let activeMonth=reports[0].month,activeRange=reports[0].range;
   let commands=[],top=0;
   const startPage=function(){
    commands=[];pages.push(commands);
@@ -70,7 +72,7 @@
    commands.push("1 1 1 rg "+num(MARGIN-9)+" 25 "+num(PAGE_W-2*(MARGIN-9))+" "+num(PAGE_H-44)+" re f");
    line(MARGIN,71,PAGE_W-MARGIN,71,C.gold,2);
    txt("MEU PONTO  |  ESPELHO MENSAL",MARGIN,24,15,C.navy,true);
-   txt("Competencia: "+activeMonth.split("-").reverse().join("/"),MARGIN,48,10,C.muted,false);
+   txt(activeRange?"Periodo: "+activeRange.start.split("-").reverse().join("/")+" a "+activeRange.end.split("-").reverse().join("/"):"Competencia: "+activeMonth.split("-").reverse().join("/"),MARGIN,48,9,C.muted,false);
    txt("Relatorio pessoal para conferencia  •  Batidas reais, sem preenchimento automatico",245,49,8,C.muted,false);
    drawTableHeader();
    txt("Registros mantidos em suas datas originais  |  Horarios apos 00h indicados com +1 dia",MARGIN,554,8,C.muted,false);
@@ -93,7 +95,7 @@
   let totalRows=0;
   for(let sectionIndex=0;sectionIndex<reports.length;sectionIndex++){
    const section=reports[sectionIndex];
-   activeMonth=section.month;
+   activeMonth=section.month;activeRange=section.range;
    startPage(); // cada mes comeca em pagina propria
    const count=section.rows.length;
    totalRows+=count;
