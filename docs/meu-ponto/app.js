@@ -426,13 +426,14 @@ function renderQuick(){
   box.append(small,strong);$("quickMarks").append(box);
  });
  const next=nextPunchSlot(r);
- const action=next<0?"Jornada concluída":"Bater ponto · "+LABELS[next].toLowerCase();
+ const choose=next===1&&!r.break_in_at;
+ const action=choose?"Intervalo ou saída final":next<0?"Jornada concluída":"Bater ponto · "+LABELS[next].toLowerCase();
  $("punchBtn").textContent=action;
  $("punchNowBtn").textContent=next<0?"◷ Jornada concluída":"◷ "+action;
  $("punchBtn").disabled=next<0;
  $("punchNowBtn").disabled=next<0;
  $("finishNoBreakBtn").hidden=!(r.entry_at&&!r.break_out_at&&!r.break_in_at&&!r.exit_at);
- $("punchGuide").textContent=next<0?
+ $("punchGuide").textContent=choose?"Trabalhou direto? Escolha saída final sem intervalo. O período inteiro será contado.":next<0?
    (summarize(r).valid?(r.break_out_at?"Jornada concluída com intervalo.":"Jornada concluída sem intervalo."):"Saída final registrada; confira as marcações pendentes em Editar jornada."):
    "Próxima marcação: "+LABELS[next]+". Será utilizado o horário exato do toque, sem horário predefinido." ;
 }
@@ -503,6 +504,18 @@ function editDay(day){
  $("holidayMode").value=r.holiday_override===true?"yes":r.holiday_override===false?"no":"auto";
  const label=holidayName(day);
  $("holidaySuggestion").textContent=label?"Data do calendário: "+label+". Você pode alterar para dia normal.":isSun(day)?"Domingo (100%, mesmo sem feriado).":"Sem feriado oficial conhecido; você pode marcar manualmente se houver feriado local ou compensação específica.";
+ let move=$("moveExit");
+ if(!move){
+  move=document.createElement("button");move.id="moveExit";move.type="button";
+  move.className="btn secondary";move.textContent="Usar saída para intervalo como saída final";
+  $("expectedBreakInfo").before(move);
+  move.onclick=()=>{
+   if(!$("breakOut").value||$("breakIn").value||$("exitAt").value)return;
+   $("exitAt").value=$("breakOut").value;$("breakOut").value="";move.hidden=true;
+   $("expectedBreakInfo").textContent="Sem intervalo. Confira a saída final e toque em Salvar jornada.";
+  };
+ }
+ move.hidden=!(r.entry_at&&r.break_out_at&&!r.break_in_at&&!r.exit_at);
  $("editDialog").showModal();
 }
 function submitDay(ev){
@@ -525,6 +538,32 @@ function submitDay(ev){
  }
  $("editDialog").close();saveRow(r);
 }
+function chooseSecondPunch(r,pressedAt){
+ const dialog=document.createElement("dialog"),box=document.createElement("div");
+ box.style.padding="20px";dialog.append(box);
+ const title=document.createElement("h2");
+ title.textContent="Registrar às "+pressedAt.slice(11,16)+" · "+fmtDate(r.work_day);
+ box.append(title);
+ const actions=document.createElement("div");actions.className="actions";box.append(actions);
+ for(const [key,label] of [["exit_at","Saída final sem intervalo"],["break_out_at","Saída para intervalo"],[null,"Cancelar"]]){
+  const btn=document.createElement("button");btn.type="button";
+  btn.className=key==="exit_at"?"btn":"btn secondary";btn.textContent=label;
+  btn.onclick=()=>{
+   dialog.close();
+   if(!key)return;
+   const current=currentRecord();
+   if(!session||current.work_day!==r.work_day||current.entry_at!==r.entry_at||
+      current.break_out_at||current.break_in_at||current.exit_at){
+    toast("A jornada mudou. Confira as batidas antes de continuar.");return;
+   }
+   lastPunchAt=Date.now();saveRow({...current,[key]:pressedAt});
+   toast(label+" registrada às "+pressedAt.slice(11,16)+".");
+  };
+  actions.append(btn);
+ }
+ dialog.addEventListener("close",()=>dialog.remove(),{once:true});
+ document.body.append(dialog);dialog.showModal();
+}
 function punch(){
  if(!session){toast("Entre na sua conta para bater o ponto.");return;}
  const clickTime=Date.now();
@@ -538,6 +577,7 @@ function punch(){
  if(prev&&ms(pressedAt)<=ms(prev)){
   toast("Horário igual ou anterior à batida anterior. Aguarde a mudança de minuto e confira.");return;
  }
+ if(slot===1&&!r.break_in_at){chooseSecondPunch(r,pressedAt);return;}
  if(!window.confirm("Bater ponto: "+LABELS[slot]+"\nData da jornada: "+fmtDate(r.work_day)+"\nHorário real: "+pressedAt.slice(11,16)+"\n\nConfirmar registro?"))return;
  lastPunchAt=clickTime;
  r[SLOTS[slot]]=pressedAt;

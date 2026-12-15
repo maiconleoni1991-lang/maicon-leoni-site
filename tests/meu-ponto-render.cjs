@@ -12,18 +12,18 @@ const fixture={
  "2026-11-14":{work_day:"2026-11-14",entry_at:"2026-11-14T19:00",break_out_at:"2026-11-15T00:27",break_in_at:"2026-11-15T00:42",exit_at:"2026-11-15T01:21",shift:2,note:"",holiday:false,holiday_override:null},
  "2026-11-02":{work_day:"2026-11-02",entry_at:"2026-11-02T14:32",break_out_at:"2026-11-02T19:51",break_in_at:"2026-11-02T20:50",exit_at:"2026-11-02T23:04",shift:2,note:"",holiday:false,holiday_override:null}
 };
-const injection='session={user:{id:"test-account",email:"test@example.com"},access_token:"test-token",expires_at:4070908800};month="2026-11";rows='+JSON.stringify(fixture)+';window.testRender=()=>render();window.testDay=r=>({summary:summarize(r),payroll:payrollForDay(r)});window.testRange=p=>closingRange(p);window.testNext=r=>nextPunchSlot(r);window.testCustom=(start,end)=>buildMonthPdfData("2026-12",{start,end});window.testMonth=p=>buildMonthPdfData(p);window.testNov14=()=>({summary:summarize(rows["2026-11-14"]),payroll:payrollForDay(rows["2026-11-14"]),planned:shiftEnd(rows["2026-11-14"])});\n})();';
+const injection='session={user:{id:"test-account",email:"test@example.com"},access_token:"test-token",expires_at:4070908800};month="2026-11";rows='+JSON.stringify(fixture)+';window.choose=chooseSecondPunch;window.prepare=r=>{rows[r.work_day]=r;currentRecord=()=>rows[r.work_day]};window.edit=editDay;window.submit=submitDay;window.row=d=>rows[d];window.testRender=()=>render();window.testDay=r=>({summary:summarize(r),payroll:payrollForDay(r)});window.testRange=p=>closingRange(p);window.testNext=r=>nextPunchSlot(r);window.testCustom=(start,end)=>buildMonthPdfData("2026-12",{start,end});window.testMonth=p=>buildMonthPdfData(p);window.testNov14=()=>({summary:summarize(rows["2026-11-14"]),payroll:payrollForDay(rows["2026-11-14"]),planned:shiftEnd(rows["2026-11-14"])});\n})();';
 const patched=app.replace(marker,injection);
 function element(){
  const children=[];
  return {textContent:"—",value:"",style:{},dataset:{},innerHTML:"",disabled:false,children,
  classList:{add(){},remove(){},toggle(){}},addEventListener(){},setAttribute(){},
- append(...x){children.push(...x)},appendChild(x){children.push(x)},replaceChildren(...x){children.splice(0,children.length,...x)},
+ showModal(){},close(){},before(x){elements.set(x.id,x)},append(...x){children.push(...x)},appendChild(x){children.push(x)},replaceChildren(...x){children.splice(0,children.length,...x)},
  scrollIntoView(){},focus(){},querySelector(){return null}};
 }
 const elements=new Map();
 const document={
- getElementById:id=>{if(!elements.has(id))elements.set(id,element());return elements.get(id)},
+ getElementById:id=>{if(id==="moveExit"&&!elements.has(id))return null;if(!elements.has(id))elements.set(id,element());return elements.get(id)},
  createElement:()=>element(),querySelectorAll:()=>[],activeElement:null,body:element()
 };
 const window={addEventListener(){},confirm:()=>true};
@@ -82,3 +82,24 @@ assert(pdf.startsWith("%PDF-1.4\n"));
 for(const mark of ["14/11/2026","19:00","00:27","00:42","01:21","16/11/2026","00:40"])
  assert(pdf.includes(mark),"PDF missing "+mark);
 console.log("Meu Ponto: render de indicadores e exportacao PDF mensal OK.");
+
+const startOnly={...continuous,exit_at:"",break_out_at:"",break_in_at:""};
+const date=startOnly.work_day;
+for(const choice of ["Cancelar","Saída para intervalo","Saída final sem intervalo"]){
+ window.prepare({...startOnly});
+ window.choose(startOnly,continuous.exit_at);
+ const dialog=document.body.children.at(-1);
+ dialog.children[0].children[1].children.find(btn=>btn.textContent===choice).onclick();
+ const saved=window.row(date);
+ assert.equal(saved.exit_at,choice==="Saída final sem intervalo"?continuous.exit_at:"");
+ assert.equal(saved.break_out_at,choice==="Saída para intervalo"?continuous.exit_at:"");
+ if(choice==="Saída para intervalo"){
+  window.edit(date);
+  elements.get("moveExit").onclick();
+  assert.equal(window.row(date).exit_at,"","Draft must not change stored punches");
+  window.submit({preventDefault(){}});
+  assert.equal(window.row(date).exit_at,continuous.exit_at);
+  assert.equal(window.row(date).break_out_at,"");
+ }
+ if(choice!=="Cancelar")assert.equal(window.testDay(window.row(date)).summary.he100,379);
+}
