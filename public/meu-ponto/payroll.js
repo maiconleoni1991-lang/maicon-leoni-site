@@ -57,15 +57,18 @@
   const inss=supports?inss2026(gross):null;
   const irrf=supports?irrf2026(gross,inss,Number(cfg.dependents)||0):null;
   const vt=cfg.transport_enabled?round(Math.min(Math.max(0,Number(cfg.transport_cost)||0),Math.max(0,salaryValue*.06))):0;
+  const manualAdvance=Number(cfg.advance_amount)>0;
+  const automaticAdvance=round(round(salaryValue)*0.40);
+  const advance=manualAdvance?round(cfg.advance_amount):automaticAdvance;
   const deduct=[
    ["201","INSS do empregado",supports?"Tabela 2026":"Tabela indisponível",inss||0],
    ["202","IRRF",supports?irrf.chosen+" / 2026":"Tabela indisponível",irrf?.value||0],
    ["203","Vale-transporte",cfg.transport_enabled?"Limite 6% salário-base":"Não ativado",vt],
-   ["204","Adiantamento salarial","Informado",round(cfg.advance_amount)],
+   ["204","Adiantamento salarial · dia 20",manualAdvance?"Valor informado":"40% do salário-base",advance],
    ["205","Outros descontos autorizados","Informado",round(cfg.other_authorized_deductions)]
   ];
   const deductions=round(deduct.reduce((s,r)=>s+r[3],0));
-  return {earn,deduct,gross,deductions,net:round(gross-deductions),inss,irrf,fgts:round(gross*.08),supports,cfg,finance,regular};
+  return {earn,deduct,advance,automaticAdvance,manualAdvance,gross,deductions,net:round(gross-deductions),inss,irrf,fgts:round(gross*.08),supports,cfg,finance,regular};
  }
  function render(){
   if(!$("payslipEntries"))return;
@@ -81,6 +84,10 @@
   p.earn.forEach(r=>add(r,false));p.deduct.forEach(r=>add(r,true));
   $("payPeriod").textContent=sDate();
   $("payGross").textContent=money(p.gross);
+  if($("payDay20")){
+   $("payDay20").textContent=money(p.advance);
+   $("payDay20Label").textContent=p.manualAdvance?"Adiantamento dia 20 · informado":"Adiantamento previsto dia 20 · 40% do salário-base";
+  }
   $("payDiscounts").textContent=money(p.deductions);
   $("payNet").textContent=p.supports?money(p.net):"IRRF/INSS pendentes";
   $("payBaseINSS").textContent=money(p.gross);
@@ -93,10 +100,11 @@
   const a=current();
   const controls={
    payBaseOverride:a.base_salary_override??"",payDependents:a.dependents,payTransportCost:a.transport_cost,
-   payAdvance:a.advance_amount,payOtherDeductions:a.other_authorized_deductions
+   payAdvance:p.manualAdvance?a.advance_amount:"",payOtherDeductions:a.other_authorized_deductions
   };
   for(const [id,value] of Object.entries(controls))if($(id)&&document.activeElement!==$(id))$(id).value=value;
   if($("payTransportEnabled")&&document.activeElement!==$("payTransportEnabled"))$("payTransportEnabled").checked=a.transport_enabled;
+  if($("payAdvance"))$("payAdvance").placeholder="Automático · "+money(p.automaticAdvance);
   $("payBaseOverride").placeholder="Automático: "+money(salary().value);
  }
  async function reload(){
@@ -142,7 +150,7 @@
   "<style>@page{size:A4 portrait;margin:14mm}body{font:12px Arial,sans-serif;color:#192d48;margin:20px}header{border-bottom:3px solid #c8a35c;padding-bottom:13px}h1{font-size:23px;margin:5px 0}.sub{color:#566881}table{width:100%;border-collapse:collapse;font-size:10px;margin-top:14px}th{background:#142b49;color:white}td,th{padding:8px 5px;border:1px solid #bec9d5;text-align:left}.sum{display:flex;gap:10px;margin-top:15px}.sum>div{flex:1;padding:11px;border:1px solid #cad1d8}.sum b{display:block;font-size:16px;margin-top:5px}.note{margin-top:18px;font-size:10px;color:#44556e;line-height:1.5}.sign{border-top:1px solid #7b8797;width:45%;margin-top:40px;padding-top:7px}.toolbar button{padding:8px 12px}@media print{body{margin:0}.toolbar{display:none}}</style></head><body>"+
   "<div class='toolbar'><button onclick='window.print()'>Imprimir / Salvar como PDF</button></div><header><strong>MEU PONTO · PRÉVIA DE FOLHA</strong><h1>Demonstrativo de pagamento — "+safe(period)+"</h1><div class='sub'>Documento pessoal para conferência, sem validade como holerite emitido pelo empregador</div></header>"+
   "<table><thead><tr><th>Código</th><th>Descrição</th><th>Referência</th><th>Vencimentos</th><th>Descontos</th></tr></thead><tbody>"+list(p.earn,false)+list(p.deduct,true)+"</tbody></table>"+
-  "<div class='sum'><div>Total bruto<b>"+money(p.gross)+"</b></div><div>Descontos<b>"+money(p.deductions)+"</b></div><div>Líquido estimado<b>"+(p.supports?money(p.net):"Indisponível")+"</b></div></div>"+
+  "<div class='sum'><div>Total bruto<b>"+money(p.gross)+"</b></div><div>Descontos<b>"+money(p.deductions)+"</b></div><div>Saldo após adiantamento<b>"+(p.supports?money(p.net):"Indisponível")+"</b></div></div>"+
   "<div class='note'>Base INSS: "+money(p.gross)+". Base IRRF: "+(p.supports?money(p.irrf.base):"indisponível")+". FGTS estimado (depósito do empregador, não desconto): "+money(p.fgts)+". "+
   (C.isCustomRange()?"Recorte parcial: adicionais do intervalo selecionado; salário e descontos mensais não proporcionais. ":"")+"Cálculo demonstrativo sujeito a conferência de batidas, proventos e descontos reais, acordos, compensações, convenção coletiva, benefícios, condições de incidência e fechamento da folha.</div>"+
   "<div class='sign'>Conferência do empregado</div></body></html>";
