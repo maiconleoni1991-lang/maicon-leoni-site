@@ -44,7 +44,8 @@
   if(line)out.push(line);
   return out.length?out:[""];
  }
- function makePDF(input){
+ function makePDF(input,compact=false){
+  const PAGE_W=compact?595:842,PAGE_H=compact?842:595;
   const reports=Array.isArray(input?.months)?input.months:[input];
   if(!reports.length||reports.length>60)throw Error("Selecione de 1 a 60 meses por arquivo.");
   const names=new Set();
@@ -96,6 +97,37 @@
   for(let sectionIndex=0;sectionIndex<reports.length;sectionIndex++){
    const section=reports[sectionIndex];
    activeMonth=section.month;activeRange=section.range;
+   if(compact){
+    if(section.rows.length>31)throw Error("Fechamento maior que 31 dias.");
+    commands=[];pages.push(commands);totalRows+=section.rows.length;
+    const s=section.summary,white="#ffffff",teal="#126660";
+    rect(0,0,595,78,C.navy);
+    txt("MEU PONTO    /    DEMONSTRATIVO DE PONTO",26,15,10,C.gold,true);
+    const br=d=>d.split("-").reverse().join("/");
+    txt(br(activeRange.start)+" a "+br(activeRange.end),26,35,19,white,true);
+    txt(section.partial?"PARCIAL":"FECHAMENTO",450,20,10,white,true);
+    txt("Gerado em "+br(section.generated),450,40,9,white,false);
+    [["TRABALHADAS",s.worked],["HE 60%",s.he60],["HE 100%",s.he100],["COMPLETAS",s.complete+" de "+s.registered]].forEach(([label,value],i)=>{
+     const x=25+i*138;
+     rect(x,90,131,48,C.light);txt(label,x+9,96,8,C.muted,true);txt(value,x+9,108,16,C.navy,true);
+    });
+    const xs=[29,89,116,172,226,280,336,381,422,466];
+    rect(25,150,545,20,C.navy);
+    ["Data","Dia","Entrada","Intervalo","Retorno","Saída","Horas","60%","100%","Situação"].forEach((v,i)=>txt(v,xs[i],155,8,white,true));
+    section.rows.forEach((r,i)=>{
+     const y=170+i*18.5,empty=r.status==="Sem registro",pending=r.status==="Incompleto";
+     const future=section.partial&&r.date.split("/").reverse().join("-")>section.generated&&empty;
+     const ink=pending?"#913709":empty?C.muted:r.he100!=="—"?teal:C.ink;
+     rect(25,y,545,18.5,pending?"#fff0dd":r.he100!=="—"?"#e3f5ef":i%2?C.light:white);
+     [r.date,r.weekday,r.entry,r.breakOut,r.breakIn,r.exit,pending?"-":r.worked,r.he60,r.he100,future?"A decorrer":r.status].forEach((v,j)=>txt(v,xs[j],y+4,8.5,ink,j===6||j===9));
+    });
+    line(25,757,570,757,C.gold,1);
+    txt("Pendências: "+(s.registered-s.complete)+"     |     (+1) indica o dia seguinte. Apenas jornadas completas entram nos totais.",26,768,9,C.ink,true);
+    txt("Intervalo em branco com entrada e saída final indica jornada contínua. Horários reais de marcação.",26,785,9,C.muted,false);
+    txt("Controle pessoal   /   Observações no arquivo de restauração",26,810,8,C.muted,false);
+    txt("1 / 1",544,810,8,C.muted,true);
+    continue;
+   }
    startPage(); // cada mes comeca em pagina propria
    const count=section.rows.length;
    totalRows+=count;

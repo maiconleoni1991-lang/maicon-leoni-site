@@ -357,12 +357,13 @@ dialog h2{color:var(--gold-light)}
   <h2>Segurança e recuperação</h2>
   <p class="muted">Os horários ficam na sua conta online. Batidas feitas sem conexão são guardadas localmente e sincronizadas quando a internet voltar. Em caso de conflito entre aparelhos, confira antes de substituir dados.</p>
   <div class="actions">
-   <button class="btn secondary" id="importBtn">Importar backup antigo</button>
-   <button class="btn secondary" id="exportBtn">Baixar backup de segurança</button>
+   <button class="btn secondary" id="importBtn">Importar TXT</button>
+   <button class="btn" id="fullBackupBtn">Baixar backup completo (ZIP)</button>
+   <button class="btn secondary" id="exportBtn">Baixar somente TXT</button>
    <button class="btn secondary" id="syncBtn">Sincronizar agora</button>
    <input id="backupFile" type="file" accept=".txt,text/plain" hidden>
   </div>
-  <p class="notice">Os registros já restaurados na nuvem não precisam ser importados novamente. Confira outubro e novembro, complete as batidas que faltam e verifique o status "Salvo na nuvem". Faça uma cópia em "Baixar backup de segurança" periodicamente. Não desinstale o app antigo antes de conferir os dados.</p>
+  <p class="notice">O ZIP inclui um PDF de uma página por fechamento com batidas (dia 21 ao dia 20) e um TXT com todo o histórico de marcações deste aparelho. O período em andamento aparece como parcial. Para restaurar, extraia o ZIP e importe o TXT. Confira a sincronização antes de exportar.</p>
  </section>
  </div>
 </section>

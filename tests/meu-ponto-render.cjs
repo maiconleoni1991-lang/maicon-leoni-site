@@ -103,3 +103,13 @@ for(const choice of ["Cancelar","Saída para intervalo","Saída final sem interv
  }
  if(choice!=="Cancelar")assert.equal(window.testDay(window.row(date)).summary.he100,379);
 }
+
+for(const period of ["2026-01","2026-03","2026-12"]){
+ const report=window.testMonth(period);
+ report.generated="2026-12-15";
+ const one=pdfWindow.MeuPontoPDF.makePDF(report,true);
+ assert.equal(one.pages,1);
+ assert.equal(one.rows,report.rows.length);
+ const text=Buffer.from(one.bytes).toString("latin1");
+ for(const r of report.rows)assert(text.includes(r.date));
+}

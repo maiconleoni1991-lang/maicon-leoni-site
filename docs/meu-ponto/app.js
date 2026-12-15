@@ -759,15 +759,59 @@ function previewMonthPdf(){
  }catch(e){toast("Nao foi possivel visualizar: "+e.message);}
 }
 
-function download(){
- const days=Object.values(rows).filter(r=>SLOTS.some(k=>!!r[k])).sort((a,b)=>a.work_day.localeCompare(b.work_day));
+// ZIP sem compressão para funcionar também offline e sem downloads múltiplos.
+function packFiles(files){
+ const parts=[],directory=[],encoder=new TextEncoder();
+ let offset=0,size=0;
+ const word=n=>new Uint8Array([n,n>>>8]),long=n=>new Uint8Array([n,n>>>8,n>>>16,n>>>24]);
+ if(files.length>=65535)throw Error("Muitos arquivos.");
+ const now=new Date(),date=word((now.getFullYear()-1980)*512+(now.getMonth()+1)*32+now.getDate());
+ for(const [name,bytes] of files){
+  const path=encoder.encode(name);
+  let crc=-1;
+  for(const byte of bytes){
+   crc^=byte;
+   for(let i=0;i<8;i++)crc=(crc>>>1)^((crc&1)?0xedb88320:0);
+  }
+  const common=[word(20),word(2048),word(0),word(0),date,long(~crc),long(bytes.length),long(bytes.length),word(path.length),word(0)];
+  parts.push(long(0x04034b50),...common,path,bytes);
+  directory.push(long(0x02014b50),word(20),...common,word(0),word(0),word(0),long(0),long(offset),path);
+  offset+=30+path.length+bytes.length;size+=46+path.length;
+ }
+ if(offset+size>=0xffffffff)throw Error("Backup muito grande.");
+ return new Blob([...parts,...directory,long(0x06054b50),long(0),word(files.length),word(files.length),long(size),long(offset),word(0)],{type:"application/zip"});
+}
+function fullBackup(){
+ try{
+  const days=backupDays(),generated=today();
+  if(!days.length)return toast("Nenhuma batida para exportar.");
+  const files=[["Restaurar-"+generated+".txt",new TextEncoder().encode(backupText(days))]];
+  for(const period of new Set(days.map(r=>closingFor(r.work_day)))){
+   const report=buildMonthPdfData(period,closingRange(period));
+   report.generated=generated;report.partial=report.range.end>=generated;
+   const pdf=window.MeuPontoPDF.makePDF(report,true);
+   files.push(["Ponto_"+report.range.start+"_a_"+report.range.end+(report.partial?"_parcial":"")+".pdf",pdf.bytes]);
+  }
+  saveBackup(packFiles(files),"MeuPonto-Completo-"+generated+".zip");
+  toast("Backup gerado com "+(files.length-1)+" fechamento(s) e TXT para restauração.");
+ }catch(e){toast("Falha no backup completo: "+e.message);}
+}
+function backupDays(){
+ return Object.values(rows).filter(r=>SLOTS.some(k=>!!r[k])).sort((a,b)=>a.work_day.localeCompare(b.work_day));
+}
+function backupText(days){
  const lines=["Meu Ponto – Backup simples"];
  for(const r of days){
   lines.push([r.work_day,...SLOTS.map(k=>r[k]||""),(r.note||"").replace(/[\r\n|]/g," ")].join(" | "));
  }
- const blob=new Blob([lines.join("\n")+"\n"],{type:"text/plain;charset=utf-8"});
+ return lines.join("\n")+"\n";
+}
+function download(){
+ saveBackup(new Blob([backupText(backupDays())],{type:"text/plain;charset=utf-8"}),"MeuPonto-Backup-"+today()+".txt");
+}
+function saveBackup(blob,name){
  const url=URL.createObjectURL(blob),a=document.createElement("a");
- a.href=url;a.download="MeuPonto-Backup-"+today()+".txt";
+ a.href=url;a.download=name;
  document.body.append(a);a.click();a.remove();
  setTimeout(()=>URL.revokeObjectURL(url),1200);
 }
@@ -860,6 +904,7 @@ function init(){
  $("cancelEdit").addEventListener("click",()=>$("editDialog").close());
  $("importBtn").addEventListener("click",()=>$("backupFile").click());
  $("backupFile").addEventListener("change",e=>{if(e.target.files?.[0])importFile(e.target.files[0]);});
+ $("fullBackupBtn")?.addEventListener("click",fullBackup);
  $("exportBtn").addEventListener("click",download);
  $("downloadMonthPdfBtn").addEventListener("click",downloadMonthPdf);
  $("previewMonthPdfBtn").addEventListener("click",previewMonthPdf);
@@ -900,3 +945,4 @@ window.MeuPontoContext={
 };
 init();
 })();
+
