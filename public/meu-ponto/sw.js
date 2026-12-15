@@ -1,4 +1,4 @@
-const CACHE="meu-ponto-web-shell-v17";
+const CACHE="meu-ponto-web-shell-v18";
 const ASSETS=["./","./index.html","./app.js","./payroll.js","./pdf-export.js","./icon.svg","./manifest.webmanifest"];
 self.addEventListener("install",event=>{
  event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(ASSETS)).then(()=>self.skipWaiting()));

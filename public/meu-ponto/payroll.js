@@ -8,7 +8,7 @@
  const hours=n=>{const m=Math.round(n*60);return Math.floor(m/60)+"h "+String(m%60).padStart(2,"0")+"min";};
  const pct=n=>Number(n||0).toLocaleString("pt-BR",{maximumFractionDigits:2})+"%";
  const blank=()=>({base_salary_override:null,dependents:0,transport_enabled:false,transport_cost:0,advance_amount:0,other_authorized_deductions:0});
- let adjustments={};
+ let adjustments={},revision=0;
  const current=()=>({...blank(),...(adjustments[C.month()]||{})});
  const sDate=()=>new Date(Number(C.month().slice(0,4)),Number(C.month().slice(5))-1,1).toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
  function salary(){
@@ -105,41 +105,44 @@
   for(const [id,value] of Object.entries(controls))if($(id)&&document.activeElement!==$(id))$(id).value=value;
   if($("payTransportEnabled")&&document.activeElement!==$("payTransportEnabled"))$("payTransportEnabled").checked=a.transport_enabled;
   if($("payAdvance"))$("payAdvance").placeholder="Automático · "+money(p.automaticAdvance);
+  C.applyDraft?.("payAdjustForm");
   $("payBaseOverride").placeholder="Automático: "+money(salary().value);
  }
  async function reload(){
   if(!C.user())return;
+  const request=++revision,user=C.user();
   try{
    await C.refreshSession();
    const result=await C.endpoint("/rest/v1/mp_month_finance?select=*&order=month_start.asc","GET",undefined,C.token());
+   if(request!==revision||C.user()!==user)return;
    adjustments={};
    for(const item of result||[])adjustments[String(item.month_start).slice(0,7)]=item;
    render();
   }catch(e){C.toast("Ajustes do holerite não sincronizados: "+e.message);}
  }
- function reset(){adjustments={};render();}
+ function reset(){revision++;adjustments={};render();}
  async function save(e){
   e.preventDefault();
-  const baseText=$("payBaseOverride").value;
-  const values={
-   base_salary_override:baseText===""?null:round(Number(baseText)),
-   dependents:Number($("payDependents").value),
-   transport_enabled:$("payTransportEnabled").checked,
-   transport_cost:round(Number($("payTransportCost").value)),
-   advance_amount:round(Number($("payAdvance").value)),
-   other_authorized_deductions:round(Number($("payOtherDeductions").value))
-  };
-  if(values.dependents<0||values.dependents>20||
-     [values.transport_cost,values.advance_amount,values.other_authorized_deductions,values.base_salary_override??0].some(x=>x<0||!Number.isFinite(x))){
-   C.toast("Confira os ajustes: valores negativos ou dependentes inválidos.");return;
-  }
-  const btn=$("paySave"),period=C.month();btn.disabled=true;
+  const btn=$("paySave"),period=C.month(),uid=C.user(),key=C.financeKey("payAdjustForm");
+  const draft=C.financeDrafts.get(key);
+  btn.disabled=true;
   try{
+   const read=C.readAmount;
+   const values={
+    base_salary_override:read("payBaseOverride","Salário do mês",0,1000000,null),
+    dependents:read("payDependents","Dependentes",0,20,0,true),
+    transport_enabled:$("payTransportEnabled").checked,
+    transport_cost:read("payTransportCost","Vale-transporte",0,100000,0),
+    advance_amount:read("payAdvance","Adiantamento",0,100000,0),
+    other_authorized_deductions:read("payOtherDeductions","Outros descontos",0,100000,0)
+   };
    await C.refreshSession();
+   if(uid!==C.user())throw Error("A conta mudou.");
    const result=await C.endpoint("/rest/v1/mp_month_finance?on_conflict=user_id,month_start","POST",{user_id:C.user(),month_start:period+"-01",...values,updated_at:new Date().toISOString()},C.token());
-   if(!result?.length)throw Error("O servidor não confirmou o salvamento");
+   C.confirmed(result?.[0],{...values,month_start:period+"-01"});
+   revision++;if(C.financeDrafts.get(key)===draft)C.financeDrafts.delete(key);
    adjustments[period]=result[0];
-   render();C.toast("Parâmetros de "+sDate()+" salvos na nuvem.");
+   render();C.toast("Ajustes de "+period.split("-").reverse().join("/")+" salvos na nuvem.");
   }catch(err){C.toast("Não foi possível salvar: "+err.message);}finally{btn.disabled=false;}
  }
  const safe=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));

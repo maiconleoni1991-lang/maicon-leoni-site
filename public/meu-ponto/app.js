@@ -150,6 +150,46 @@ function renderFinance(){
  $("financeBase").textContent=money(f.rate)+"/hora · salário-base "+money(paySettings.monthly_salary);
  $("financeNote").textContent="Prévia de acréscimos brutos, não valor líquido. DSR estimado usando "+f.rests+" dia(s) de descanso / "+f.useful+" dia(s) úteis. Inclui hora noturna reduzida e adicional noturno na base da hora extra noturna. Somente jornadas completas. Convenção coletiva, compensações, banco de horas e descontos podem alterar o holerite; outubro é mês de admissão.";
 }
+const financeDrafts=new Map();
+function financeKey(id){
+ return JSON.stringify([idOf(),id==="payAdjustForm"?month:"geral"]);
+}
+function trackFinance(form){
+ form.addEventListener("input",e=>{
+  const key=financeKey(form.id),field=e.target;
+  if(!field.id)return;
+  const draft={...financeDrafts.get(key)};
+  draft[field.id]=field.type==="checkbox"?field.checked:field.value;
+  financeDrafts.set(key,draft);
+ });
+}
+function applyDraft(id){
+ const fields=financeDrafts.get(financeKey(id));
+ if(!fields)return;
+ for(const [name,value] of Object.entries(fields)){
+  const field=$(name);
+  if(field.type==="checkbox")field.checked=value;else field.value=value;
+ }
+}
+function readAmount(id,label,min,max,fallback,integer=false){
+ const field=$(id);
+ let raw=String(field.value).trim();
+ if(!raw&&fallback!==undefined)return fallback;
+ const fail=message=>{field.focus();throw Error(label+": "+message);};
+ if(!integer){
+  if(["monthlySalary","payAdvance","payBaseOverride","payTransportCost","payOtherDeductions"].includes(id))raw=raw.replace(/^R\$\s*/i,"");
+  if(/^\d{1,3}(\.\d{3})+(,\d{1,2})?$/.test(raw))raw=raw.replace(/\./g,"");
+ }
+ if(!(integer?/^\d+$/:/^\d+([.,]\d{1,2})?$/).test(raw))fail(integer?"use um número inteiro.":"use um número como 1234,56.");
+ const n=Number(raw.replace(",","."));
+ if(!Number.isFinite(n)||n<min||n>max)fail("informe um valor entre "+min+" e "+max+".");
+ return n;
+}
+function confirmed(row,values){
+ if(!row||row.user_id!==idOf()||!Object.entries(values).every(([k,v])=>
+   typeof v==="number"?row[k]!=null&&row[k]!==""&&Number(row[k])===v:row[k]===v))
+  throw Error("A nuvem não confirmou os valores. Confira a sincronização.");
+}
 function renderPayrollForm(){
  if(!$("financeForm"))return;
  $("monthlySalary").value=paySettings.monthly_salary;
@@ -157,6 +197,7 @@ function renderPayrollForm(){
  $("nightRate").value=paySettings.night_rate_pct;
  $("extra60Rate").value=paySettings.he60_pct;
  $("extra100Rate").value=paySettings.he100_pct;
+ applyDraft("financeForm");
 }
 async function loadPayrollSettings(){
  if(!session)return;
@@ -169,17 +210,16 @@ async function loadPayrollSettings(){
 }
 async function savePayrollSettings(e){
  e.preventDefault();
- const p={monthly_salary:Number($("monthlySalary").value),hour_divisor:Number($("hourDivisor").value),
-  night_rate_pct:Number($("nightRate").value),he60_pct:Number($("extra60Rate").value),
-  he100_pct:Number($("extra100Rate").value),employment_start:"2026-10-22"};
- if(!p.monthly_salary||p.monthly_salary<1||p.hour_divisor<1||p.night_rate_pct<20||p.he60_pct<50||p.he100_pct<100){
-  toast("Confira os parâmetros financeiros.");return;
- }
+ const draftKey=financeKey("financeForm"),uid=idOf(),draft=financeDrafts.get(draftKey);
  $("financeSave").disabled=true;
  try{
+  const p={monthly_salary:readAmount("monthlySalary","Salário",1,1000000),hour_divisor:readAmount("hourDivisor","Divisor",1,744),
+   night_rate_pct:readAmount("nightRate","Noturno",20,200),he60_pct:readAmount("extra60Rate","Extras",50,200),
+   he100_pct:readAmount("extra100Rate","Domingo e feriado",100,300),employment_start:paySettings.employment_start||PAY_DEFAULT.employment_start};
   await refreshSession();
+  if(uid!==idOf())throw Error("A conta mudou.");
   const r=await endpoint("/rest/v1/mp_user_settings?on_conflict=user_id","POST",{user_id:idOf(),...p},session.access_token);
-  if(!r?.length)throw Error("Sem confirmação da nuvem");
+  confirmed(r?.[0],p);if(financeDrafts.get(draftKey)===draft)financeDrafts.delete(draftKey);
   paySettings={...PAY_DEFAULT,...r[0]};
   renderPayrollForm();render();toast("Parâmetros financeiros salvos na nuvem.");
  }catch(err){toast("Não foi possível salvar: "+err.message);}
@@ -250,20 +290,51 @@ function endpoint(path,method="GET",data,token){
    try{result=raw?JSON.parse(raw):null;}catch(e){result=raw;}
    if(!response.ok){
     const message=result?.msg||result?.message||result?.error_description||result?.error||"Erro de comunicação";
-    throw new Error(message+" ("+response.status+")");
+    if(response.status===401&&token&&token===session?.access_token&&path.startsWith("/rest/"))throw needLogin();
+    throw Object.assign(new Error(message+" ("+response.status+")"),{status:response.status});
    }
    return result;
   });
 }
+let refreshing=null,expiredSession=null;
+function needLogin(){
+ expiredSession=session;
+ $("renewPanel")?.classList.remove("hidden");
+ return Error("Sessão expirada. Toque em Entrar novamente e salve os ajustes.");
+}
 async function refreshSession(){
  if(!session)throw Error("Faça login");
- if(session.expires_at && session.expires_at>Date.now()/1000+100)return session;
- if(!session.refresh_token)throw Error("Sessão expirada; entre novamente");
- const result=await endpoint("/auth/v1/token?grant_type=refresh_token","POST",{refresh_token:session.refresh_token});
- if(!result.access_token)throw Error("Não foi possível renovar o login");
- session={...result,expires_at:Math.floor(Date.now()/1000)+(result.expires_in||3600)};
- localStorage.setItem(SESSION_KEY,JSON.stringify(session));
- return session;
+ if(session!==expiredSession&&session.expires_at && session.expires_at>Date.now()/1000+100)return session;
+ if(refreshing?.owner===session)return refreshing.task;
+ const owner=session;
+ const task=(async()=>{
+  const stored=()=>{try{return JSON.parse(localStorage.getItem(SESSION_KEY));}catch{return null;}};
+  const newer=()=>{
+   const other=stored();
+   if(session===owner&&other?.access_token!==owner.access_token&&other?.user?.id===owner.user.id&&other.access_token&&other.expires_at>Date.now()/1000+100){
+    session=other;expiredSession=null;$("renewPanel")?.classList.add("hidden");return true;
+   }
+   return false;
+  };
+  if(newer())return session;
+  if(owner===expiredSession||!owner.refresh_token)throw needLogin();
+  let result;
+  try{
+   result=await endpoint("/auth/v1/token?grant_type=refresh_token","POST",{refresh_token:owner.refresh_token});
+  }catch(err){
+   if(session!==owner)throw Error("A sessão mudou. Tente novamente.");
+   if(newer())return session;
+   if([400,401,403].includes(err.status))throw needLogin();
+   throw err;
+  }
+  if(session!==owner)throw Error("A sessão mudou. Tente novamente.");
+  if(!result?.access_token||result.user?.id!==owner.user.id)throw needLogin();
+  session={...result,expires_at:Math.floor(Date.now()/1000)+(result.expires_in||3600)};
+  localStorage.setItem(SESSION_KEY,JSON.stringify(session));
+  return session;
+ })();
+ refreshing={owner,task};
+ try{return await task;}finally{if(refreshing?.task===task)refreshing=null;}
 }
 async function doAuth(method){
  const email=$("email").value.trim().toLowerCase(),password=$("password").value;
@@ -275,6 +346,9 @@ async function doAuth(method){
    $("authInfo").textContent="Conta criada. Confirme seu e-mail pela mensagem recebida e depois clique em Entrar.";
    return;
   }
+  const renewing=!!expiredSession;
+  if(idOf()&&result.user?.id!==idOf())throw Error("Use a mesma conta para renovar a sessão.");
+  expiredSession=null;$("renewPanel").classList.add("hidden");$("password").value="";
   session={...result,expires_at:Math.floor(Date.now()/1000)+(result.expires_in||3600)};
   if(!session.user?.id)throw Error("Identidade da conta não encontrada");
   localStorage.setItem(SESSION_KEY,JSON.stringify(session));
@@ -282,10 +356,17 @@ async function doAuth(method){
   await sync(true);
   await loadPayrollSettings();
   await window.MeuPontoPayroll?.reload?.();
+  if(renewing){
+   setArea("holerite");
+   for(const id of ["financeForm","payAdjustForm"])if(financeDrafts.has(financeKey(id))){
+    $(id).closest("details").open=true;
+    toast("Sessão renovada. Confira os ajustes e toque em Salvar.");
+   }
+  }
  }catch(e){$("authInfo").textContent="Não foi possível acessar: "+e.message;}
 }
 async function logout(){
- const token=session?.access_token;
+ const token=session?.access_token;financeDrafts.clear();expiredSession=null;paySettings={...PAY_DEFAULT};$("renewPanel").classList.add("hidden");
  session=null;rows={};dirty={};cloudRows={};lastSyncCount=null;localStorage.removeItem(SESSION_KEY);showAuth();
  if(token)try{await endpoint("/auth/v1/logout","POST",{},token);}catch(e){}
 }
@@ -873,6 +954,14 @@ function setArea(area){
  document.querySelectorAll("[data-area-target]").forEach(el=>{const active=el.dataset.areaTarget===tab;el.classList.toggle("active",active);el.setAttribute("aria-selected",String(active));});
 }
 function init(){
+ trackFinance($("financeForm"));trackFinance($("payAdjustForm"));
+ $("renewBtn").addEventListener("click",()=>{
+  $("email").value=session?.user?.email||"";
+  $("password").value="";
+  $("authPanel").classList.remove("hidden");
+  $("authInfo").textContent="Entre na mesma conta para recuperar seus ajustes em edição.";
+  $("password").focus();
+ });
  document.querySelectorAll("[data-area-target]").forEach(el=>el.addEventListener("click",()=>setArea(el.dataset.areaTarget)));
  $("authForm").addEventListener("submit",e=>{e.preventDefault();doAuth("login");});
  $("signupBtn").addEventListener("click",()=>doAuth("signup"));
@@ -941,7 +1030,7 @@ function init(){
 }
 window.MeuPontoContext={
  month:()=>month,rows:()=>rows,user:()=>idOf(),token:()=>session?.access_token,
- settings:()=>paySettings,range:selectedRange,closing:()=>closingRange(month),isCustomRange:()=>!!customRange,rangeLabel:()=>rangeLabel(selectedRange()),finance:()=>monthFinance(month,selectedRange()),refreshSession,endpoint,toast,showArea:setArea
+ settings:()=>paySettings,range:selectedRange,closing:()=>closingRange(month),isCustomRange:()=>!!customRange,rangeLabel:()=>rangeLabel(selectedRange()),finance:()=>monthFinance(month,selectedRange()),refreshSession,endpoint,toast,readAmount,confirmed,applyDraft,financeKey,financeDrafts,showArea:setArea
 };
 init();
 })();
