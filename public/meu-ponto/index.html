@@ -377,14 +377,14 @@ dialog h2{color:var(--gold-light)}
  <form id="dayForm">
   <div class="form-grid">
    <div><label for="workDay">Data</label><input id="workDay" type="date" required readonly></div>
-   <div><label for="shift">Turno</label><select id="shift"><option value="1">1º turno — saída 16:00</option><option value="2">2º turno — saída 23:04</option></select></div>
+   <div><label for="shift">Turno</label><select id="shift"><option value="1">1º turno — saída 16:00</option><option value="2">2º turno</option></select></div>
    <div><label for="entryAt">Entrada</label><input id="entryAt" type="datetime-local"></div>
    <div><label for="breakOut">Saída para intervalo</label><input id="breakOut" type="datetime-local"></div>
    <div><label for="breakIn">Retorno do intervalo</label><input id="breakIn" type="datetime-local"></div>
    <div><label for="exitAt">Saída final</label><input id="exitAt" type="datetime-local"></div>
   </div>
-  <div class="help" id="expectedBreakInfo">Intervalos de referência: segunda a quinta 60 min, sexta-feira 30 min, sábado 15 min. O espelho mostra os horários reais das batidas, mesmo quando o descanso é menor.</div>
-  <div class="help">1º turno: 07:00–16:00 (seg–sex), sábado 07:00–11:00. 2º turno desde 02/11: 14:36–23:04 (seg–sex), sábado 12:50–18:30. Intervalos não são preenchidos automaticamente. Exemplo: jornada de 14/11 começou às 19h00, teve intervalo de 15/11 00h27 a 00h42 e saída final em 15/11 01h21. Se trabalhou direto, preencha somente entrada e saída final. Deixe vazios os horários não registrados.</div>
+  <div class="help" id="expectedBreakInfo">Desde 14/12/2026, escala 5×2 das 14:44 às 23:26, com 30 min de intervalo e folgas aos sábados e domingos. Até 13/12, segunda a quinta 60 min, sexta-feira 30 min, sábado 15 min. O espelho mostra os horários reais das batidas, mesmo quando o descanso é menor.</div>
+  <div class="help">1º turno: 07:00–16:00 (seg–sex), sábado 07:00–11:00. 2º turno de 02/11 a 13/12/2026: 14:36–23:04 (seg–sex), sábado 12:50–18:30. Intervalos não são preenchidos automaticamente. Exemplo: jornada de 14/11 começou às 19h00, teve intervalo de 15/11 00h27 a 00h42 e saída final em 15/11 01h21. Se trabalhou direto, preencha somente entrada e saída final. Deixe vazios os horários não registrados.</div>
   <div style="margin-top:13px"><label for="note">Observações</label><textarea id="note" rows="3" maxlength="2000" placeholder="Ex.: hora extra, treinamento, papel com horário real"></textarea></div>
   <div style="margin-top:13px"><label for="holidayMode">Feriado nesta data</label><select id="holidayMode"><option value="auto">Automático: calendário de Brasil, São Paulo e Monte Alto</option><option value="yes">Marcar como feriado</option><option value="no">Marcar como dia normal</option></select><p class="help" id="holidaySuggestion">Selecione a data para conferir o calendário.</p></div>
   <div class="actions"><button class="btn" type="submit">Salvar jornada</button><button class="btn secondary" id="cancelEdit" type="button">Cancelar</button></div>

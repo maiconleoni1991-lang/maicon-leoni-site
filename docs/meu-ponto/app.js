@@ -41,7 +41,11 @@ const formatMin=n=>Math.floor(n/60)+"h"+pad(n%60);
 const fmtDate=day=>{const [y,m,d]=day.split("-");return d+"/"+m+"/"+y;};
 const isSun=day=>new Date(day+"T12:00:00").getDay()===0;
 const isSat=day=>new Date(day+"T12:00:00").getDay()===6;
+const fiveByTwo=day=>day>="2026-12-14";
+const restDay=day=>isSat(day)||isSun(day);
+const scheduleText=day=>restDay(day)?"5×2 · Folga":"5×2 · 14:44–23:26 · intervalo de 30 min";
 const expectedBreak=day=>{
+ if(fiveByTwo(day))return restDay(day)?null:30;
  const weekday=new Date(day+"T12:00:00").getDay();
  if(weekday===0)return null;
  if(weekday===6)return 15;
@@ -53,6 +57,10 @@ const shiftEnd=r=>{
  // Somente o tempo efetivamente trabalhado após 00h de 15/11 é extra (domingo/feriado).
  if(r.work_day==="2026-11-14")return new Date(2026,10,15,0,0).getTime();
  const [y,m,d]=r.work_day.split("-").map(Number);
+ if(fiveByTwo(r.work_day)){
+  if(restDay(r.work_day))return new Date(y,m-1,d).getTime();
+  if(Number(r.shift)===2)return new Date(y,m-1,d,23,26).getTime();
+ }
  const hour=r.shift===1?(isSat(r.work_day)?11:16):(isSat(r.work_day)?18:23);
  const minute=r.shift===2&&isSat(r.work_day)?30:r.shift===2?4:0;
  return new Date(y,m-1,d,hour,minute).getTime();
@@ -499,7 +507,7 @@ function renderRecentHistory(){
 }
 function renderQuick(){
  const r=currentRecord();
- $("quickDay").textContent="Data desta jornada: "+fmtDate(r.work_day)+(r.work_day!==today()?" · atravessou a meia-noite":"");
+ $("quickDay").textContent="Data desta jornada: "+fmtDate(r.work_day)+(r.work_day!==today()?" · atravessou a meia-noite":"")+(fiveByTwo(r.work_day)&&Number(r.shift)===2?" · "+scheduleText(r.work_day):"");
  $("quickMarks").innerHTML="";
  SLOTS.forEach((k,i)=>{
   const box=document.createElement("div"),small=document.createElement("small"),strong=document.createElement("strong");
@@ -544,7 +552,7 @@ function render(){
   else incomplete++;
   const tr=document.createElement("tr"),cell=t=>{const td=document.createElement("td");td.textContent=t;tr.append(td);};
   const date=new Date(r.work_day+"T12:00:00").toLocaleDateString("pt-BR",{weekday:"short"});
-  cell(fmtDate(r.work_day)+" "+date+(effectiveHoliday(r.work_day,r)?" · FERIADO":isSun(r.work_day)?" · DOM":""));
+  cell(fmtDate(r.work_day)+" "+date+(effectiveHoliday(r.work_day,r)?" · FERIADO":isSun(r.work_day)?" · DOM":fiveByTwo(r.work_day)&&isSat(r.work_day)?" · FOLGA":""));
   SLOTS.forEach(k=>cell(displayTime(r[k],r.work_day)));
   cell(sum.valid?formatMin(sum.partial):sum.partial?formatMin(sum.partial)+" a conferir":"—");
   cell(r.exit_at?formatMin(sum.afterEnd):"—");
@@ -578,6 +586,7 @@ function editDay(day){
  const plannedBreak=expectedBreak(day);
  $("expectedBreakInfo").textContent=day==="2026-11-14"?
   "Turno excepcional por falta de energia: 19h às 00h previstas. Após 00h de 15/11, a hora trabalhada é extra de domingo/feriado (100%), com adicional noturno desde 22h. Intervalo real: 15 min.":
+  fiveByTwo(day)?scheduleText(day)+" · Registre as batidas reais, se houver.":
   plannedBreak===null?"Domingo: registre o intervalo real, se houver.":"Intervalo de referência: "+plannedBreak+" minutos. Se voltar alguns minutos antes, o registro será aceito. O espelho mostrará a hora exata de cada batida.";
  $("entryAt").value=r.entry_at;$("breakOut").value=r.break_out_at;
  $("breakIn").value=r.break_in_at;$("exitAt").value=r.exit_at;
